@@ -1,13 +1,16 @@
 // R2 acceptance only: one fixed server-pinned intent; no content-item or provider call.
+import { bodyPinHash, PIN_PATTERN } from "./founderCampaignGate";
 export const FOUNDER_CAMPAIGN_KEY='bg-r2-founder-campaign-v1';
 export function createFounderCampaignRootClient(){
  let pending=null;
- return async function save({apiBaseUrl,accessToken,session,recommendation,fetchImpl=(...a)=>fetch(...a)}){
+ return async function save({apiBaseUrl,accessToken,session,recommendation,expectedBodySha256,fetchImpl=(...a)=>fetch(...a)}){
   if(session?.status!=='ready'||!accessToken)throw Error('Sign in again before creating the campaign.');
   const p=recommendation?.create_campaign_payload;
   if(!p||!recommendation.recommendation_id||recommendation.brand_id!==session.brandId)throw Error('Reload the accepted recommendation for this workspace.');
   const body={tenant_id:session.tenantId,project_id:session.projectId,brand_id:session.brandId,name:p.name,goal:p.goal,display_timezone:p.display_timezone,idempotency_key:FOUNDER_CAMPAIGN_KEY};
   if(Object.values(body).some(v=>typeof v!=='string'||!v.trim()))throw Error('The accepted campaign details are incomplete.');
+  // Pinned build: the body must hash to the build's pin BEFORE anything is sent (a different name/goal would only be refused by the bridge after the request).
+  if(expectedBodySha256!==undefined){if(typeof expectedBodySha256!=='string'||!PIN_PATTERN.test(expectedBodySha256))throw Error('Campaign creation is not available: the approved campaign is not pinned. Nothing was sent.');let h;try{h=await bodyPinHash(body);}catch{throw Error('Campaign creation is not available: the approved campaign could not be checked. Nothing was sent.');}if(h!==expectedBodySha256)throw Error('This recommendation is not the approved campaign. Nothing was sent.');}
   const intent=JSON.stringify(body),headers={authorization:`Bearer ${accessToken}`,'content-type':'application/json'};
   if(pending&&pending!==intent)throw Error('The earlier campaign save is unconfirmed. Keep its original details before retrying.');
   pending=intent;

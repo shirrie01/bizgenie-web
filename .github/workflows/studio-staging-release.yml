@@ -25,6 +25,10 @@ on:
         description: '(route_profile only) a1 = Fonzo onboarding, campaign and content plan; a2 (default) = adds drafts, copy editing, review, approval and calendar. Must match the bridge stage actually serving.'
         required: false
         default: 'a2'
+      founder_campaign_body_sha256:
+        description: '(route_profile only) SHA-256 of the approved pinned founder campaign body (64 lowercase hex, the bridge pin). Empty = the Studio refuses to offer campaign creation'
+        required: false
+        default: ''
       api_source_sha:
         description: '(route_profile only) 40-character source commit of the API the bridge forwards to'
         required: false
@@ -75,7 +79,7 @@ jobs:
           echo "origin=$ORIGIN" >> "$GITHUB_OUTPUT"; echo "API origin for this build: \`$ORIGIN\`" >> "$GITHUB_STEP_SUMMARY"
       - id: profile
         name: Validate the optional route profile inputs (empty profile = the existing release; nothing else may be set)
-        env: { PROFILE: '${{ inputs.route_profile }}', API_SHA: '${{ inputs.api_source_sha }}', API_REV: '${{ inputs.api_serving_revision }}', ORIGIN: '${{ steps.api.outputs.origin }}' }
+        env: { PROFILE: '${{ inputs.route_profile }}', API_SHA: '${{ inputs.api_source_sha }}', API_REV: '${{ inputs.api_serving_revision }}', ORIGIN: '${{ steps.api.outputs.origin }}', PIN: '${{ inputs.founder_campaign_body_sha256 }}' }
         run: |
           if [ -z "$PROFILE" ]; then
             if [ -n "$API_SHA" ] || [ -n "$API_REV" ]; then echo "::error::api_source_sha and api_serving_revision are only valid together with a route_profile"; exit 1; fi
@@ -85,6 +89,7 @@ jobs:
           case " $BRIDGE_API_ORIGINS " in *" $ORIGIN "*) ;; *) echo "::error::route_profile needs api_origin to be a listed trusted-bridge origin"; exit 1;; esac
           echo "$API_SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::api_source_sha must be 40 lowercase hex characters"; exit 1; }
           echo "$API_REV" | grep -Eq '^bizgenie-api-staging-[0-9]{5}-[a-z0-9]{3}$' || { echo "::error::api_serving_revision must be an exact revision name (no wildcard, no latest)"; exit 1; }
+          if [ -n "$PIN" ]; then echo "$PIN" | grep -Eq '^[a-f0-9]{64}$' || { echo "::error::founder_campaign_body_sha256 must be empty or 64 lowercase hex characters"; exit 1; }; fi
           echo "profile=$PROFILE" >> "$GITHUB_OUTPUT"
           echo "Route profile \`$PROFILE\`: API source \`$API_SHA\`, revision \`$API_REV\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Refuse anything but a full SHA
@@ -114,6 +119,7 @@ jobs:
           VITE_API_ROUTE_LIMITS: bridge-founder-release04
           VITE_API_SOURCE_SHA: ${{ inputs.api_source_sha }}
           VITE_API_SERVING_REVISION: ${{ inputs.api_serving_revision }}
+          VITE_FOUNDER_CAMPAIGN_BODY_SHA256: ${{ inputs.founder_campaign_body_sha256 }}
           VITE_SUPABASE_URL: ${{ env.STAGING_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
           VITE_PREMIUM_STUDIO_ENABLED: 'true'

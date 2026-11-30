@@ -128,9 +128,9 @@ describe("founder release profile (route_profile) in the staging release workflo
   const defaultBuild = stepOf("Build for staging (fails closed"), profileBuild = stepOf("Build the founder release profile"), validate = stepOf("id: profile"), gateStep = stepOf("Check the route profile against the reviewed manifest");
   const bash = (script, env) => { const dir = mkdtempSync(join(tmpdir(), "wf-")), out = join(dir, "out"); writeFileSync(out, ""); try { execFileSync("bash", ["-c", script], { env: { PATH: process.env.PATH, BRIDGE_API_ORIGINS: "https://bridge.example.test", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: "/dev/null", ...env }, stdio: ["ignore", "pipe", "pipe"] }); return readFileSync(out, "utf8"); } catch (e) { return `exit${e.status}`; } finally { rmSync(dir, { recursive: true, force: true }); } };
 
-  it("adds exactly four optional inputs (stage defaults to a2, the rest empty), and no other trigger", () => {
-    for (const k of ["route_profile", "api_source_sha", "api_serving_revision"]) expect(wf).toMatch(new RegExp(`${k}:\\n\\s+description:[^\\n]*\\n\\s+required: false\\n\\s+default: ''`));
-    expect(wf.match(/^ {6}[a-z_]+:\n {8}description:/gm).map((x) => x.split(":")[0].trim())).toEqual(["sha", "deploy", "api_origin", "route_profile", "stage", "api_source_sha", "api_serving_revision", "smoke_url"]);
+  it("adds exactly five optional inputs (stage defaults to a2, the rest empty), and no other trigger", () => {
+    for (const k of ["route_profile", "founder_campaign_body_sha256", "api_source_sha", "api_serving_revision"]) expect(wf).toMatch(new RegExp(`${k}:\\n\\s+description:[^\\n]*\\n\\s+required: false\\n\\s+default: ''`));
+    expect(wf.match(/^ {6}[a-z0-9_]+:\n {8}description:/gm).map((x) => x.split(":")[0].trim())).toEqual(["sha", "deploy", "api_origin", "route_profile", "stage", "founder_campaign_body_sha256", "api_source_sha", "api_serving_revision", "smoke_url"]);
   });
   it("the default build step is unchanged (same settings, now only skipped when a profile is selected)", () => {
     expect(defaultBuild).toContain("if: ${{ steps.profile.outputs.profile == '' }}");
@@ -147,7 +147,7 @@ describe("founder release profile (route_profile) in the staging release workflo
     for (const [k, v] of Object.entries(RELEASE04_FLAGS)) expect(env[k], k).toBe(v);
     expect(env.VITE_API_ROUTE_LIMITS).toBe(RELEASE04_PROFILE);
     expect(env.VITE_API_SOURCE_SHA).toBe("${{ inputs.api_source_sha }}"); expect(env.VITE_API_SERVING_REVISION).toBe("${{ inputs.api_serving_revision }}");
-    const allowed = new Set([...Object.keys(RELEASE04_FLAGS), "VITE_BIZGENIE_API_URL", "VITE_API_ROUTE_LIMITS", "VITE_API_SOURCE_SHA", "VITE_API_SERVING_REVISION", "VITE_SUPABASE_URL", "VITE_SUPABASE_PUBLISHABLE_KEY", "VITE_SUPPORT_URL", "VITE_TERMS_URL", "VITE_PRIVACY_URL", "PAGES_EXPECT_API_ORIGIN", "PAGES_EXPECT_SUPABASE_REF", "PAGES_NOINDEX"]);
+    const allowed = new Set([...Object.keys(RELEASE04_FLAGS), "VITE_BIZGENIE_API_URL", "VITE_API_ROUTE_LIMITS", "VITE_API_SOURCE_SHA", "VITE_API_SERVING_REVISION", "VITE_FOUNDER_CAMPAIGN_BODY_SHA256", "VITE_SUPABASE_URL", "VITE_SUPABASE_PUBLISHABLE_KEY", "VITE_SUPPORT_URL", "VITE_TERMS_URL", "VITE_PRIVACY_URL", "PAGES_EXPECT_API_ORIGIN", "PAGES_EXPECT_SUPABASE_REF", "PAGES_NOINDEX"]);
     expect(Object.keys(env).filter((k) => !allowed.has(k))).toEqual([]);
     for (const off of ["VITE_GENERATION_QUOTE_API", "VITE_CUSTOMER_MEDIA_API", "VITE_CUSTOMER_MEDIA_INTAKE_API", "VITE_CUSTOMER_MEDIA_DELETE_API", "VITE_SOCIAL_ACCOUNTS_API", "VITE_SOCIAL_PROVIDERS", "VITE_ANALYTICS_API", "VITE_BILLING_MANAGEMENT_API", "VITE_PLAN_CATALOGUE_API", "VITE_CREDIT_PREVIEW_API", "VITE_PROFESSIONAL_SECTOR_PERSISTED", "VITE_UNSCHEDULE_API", "VITE_API_COMPAT_MODE"]) expect(env, off).not.toHaveProperty(off);
   });
