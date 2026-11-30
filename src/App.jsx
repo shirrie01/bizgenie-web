@@ -1,5 +1,6 @@
 import { createFounderCampaignRootClient } from "./premium/founderCampaignRootClient";
 import { featureEnabled as copyFeatureEnabled } from "./premium/featureGate";
+import { decideCampaignCreate, BLOCKED_MESSAGE } from "./premium/founderCampaignGate";
 import { fetchContentPlan, addPlanItems } from "./premium/contentPlanClient";
 import BrandBrainProfile from "./BrandBrainProfile";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -624,7 +625,10 @@ export default function App() {
     setCampaignState({ status: "loading", campaign: null, error: "" });
     try {
       const rootOnly = copyFeatureEnabled("founderCampaignRoot");
-      const campaign = rootOnly ? await founderRootClient.current({apiBaseUrl:API_BASE_URL,accessToken:session.accessToken,session,recommendation:state.recommendation,fetchImpl:apiFetch}) : await createCampaignFromRecommendation({
+      const decision = decideCampaignCreate({ env: import.meta.env, rootCapabilityVerified: rootOnly });
+      // Founder-profile builds never fall back to the generic multi-write path: blocked means NO request of any kind.
+      if (decision.mode === "blocked") { setCampaignState({ status: "error", campaign: null, error: BLOCKED_MESSAGE[decision.reason] }); return; }
+      const campaign = rootOnly ? await founderRootClient.current({apiBaseUrl:API_BASE_URL,accessToken:session.accessToken,session,recommendation:state.recommendation,fetchImpl:apiFetch,...(decision.mode === "pinned" ? { expectedBodySha256: decision.pin } : {})}) : await createCampaignFromRecommendation({
         accessToken: session.accessToken,
         session,
         recommendation: state.recommendation,
@@ -1040,15 +1044,18 @@ export default function App() {
         </section>
   );
 
+  const createDecision = decideCampaignCreate({ env: import.meta.env, rootCapabilityVerified: copyFeatureEnabled("founderCampaignRoot") });
+  const createBlocked = createDecision.mode === "blocked";
   const recommendationSection = state.recommendation && (
         <section className="recommendation" aria-live="polite">
           <div className="recommendation-header"><div><p className="eyebrow">Your starting point</p><h2>{state.recommendation.campaign_name}</h2></div><span className="pill">Review first</span></div>
           {state.recommendation.summary && <p><strong>Recommended approach:</strong> {state.recommendation.summary}</p>}
           <p>{state.recommendation.explanation}</p>
           <div className="item-grid">{state.recommendation.suggested_items.map((item) => <article className="item" key={item.name}><span>{item.format}</span><h3>{item.name}</h3><p>{item.reason}</p><small>{item.destination_label}</small></article>)}</div>
-          <button className="secondary" type="button" onClick={runCreateCampaign} disabled={campaignState.status === "loading" || campaignState.status === "ready"}>
+          {createBlocked && <p className="notice" role="status">{BLOCKED_MESSAGE[createDecision.reason]}</p>}
+          {!createBlocked && <button className="secondary" type="button" onClick={runCreateCampaign} disabled={campaignState.status === "loading" || campaignState.status === "ready"}>
             {campaignState.status === "loading" ? "Creating campaign…" : campaignState.status === "ready" ? "Campaign created" : "Create campaign"}
-          </button>
+          </button>}
           {campaignState.status === "error" && <p className="error" role="alert">{campaignState.error}</p>}
         </section>
   );
