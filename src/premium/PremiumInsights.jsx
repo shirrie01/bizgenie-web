@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ATTRIBUTION_LABEL, METRIC_LABEL, PLATFORM_LABEL, buildFeedback, describeRecommendation, freshness, readRecommendation, readSnapshot, summarise } from "../intel/performanceEvidence";
 
 // Results and the Learning Brain (BG-STUDIO-022-FE, wired to the real routes in BG-STUDIO-027-FE), on the backend's canonical models: performance-observation.v1,
@@ -25,12 +25,23 @@ function Legend() {
 }
 const DEFS = { reach: "People who saw the post at least once.", views: "Times the post or video was played or shown.", impressions: "Times the post appeared on screen, including repeats.", clicks: "Taps or clicks on a link in the post.", leads: "Enquiries the platform attributes to the post.", conversions: "Actions the platform attributes to the post.", sales: "Orders the platform attributes to the post.", revenue: "Money the platform attributes to the post." };
 
-export default function PremiumInsights({ enabled, session, scope, campaignName = "", isOwner, api = {}, onSessionEnded, now = Date.now() }) {
+export default function PremiumInsights(props) {
+  const { enabled, session, scope, isOwner } = props;
+  const accessToken = session.accessToken;
+  const [identity, setIdentity] = useState({ accessToken, revision: 0 });
+  const revision = identity.accessToken === accessToken ? identity.revision : identity.revision + 1;
+  // Reset on session changes without including credentials in the component key.
+  if (revision !== identity.revision) setIdentity({ accessToken, revision });
+  const scopeKey = JSON.stringify([enabled, revision, scope.tenantId, scope.projectId, scope.brandId, isOwner]);
+  return <ScopedInsights key={scopeKey} {...props} />;
+}
+
+function ScopedInsights({ enabled, session, scope, campaignName = "", isOwner, api = {}, onSessionEnded, now = Date.now() }) {
   const [snap, setSnap] = useState({ status: "idle", data: null, error: "" });
   const [recs, setRecs] = useState({ status: "idle", items: [], skipped: 0, error: "" });
   const [platform, setPlatform] = useState(""); const [decisions, setDecisions] = useState({}); const [sending, setSending] = useState(""); const [decideError, setDecideError] = useState(""); const keys = useRef({});
   const live = useRef(true); const token = useRef(0);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const wired = Boolean(api.fetchSnapshot || api.refreshSnapshot || api.fetchRecommendations);
   const [busy, setBusy] = useState(""); const [note, setNote] = useState({ kind: "", text: "" });
   const load = useCallback(() => {
@@ -38,25 +49,25 @@ export default function PremiumInsights({ enabled, session, scope, campaignName 
     if (api.fetchSnapshot) setSnap((x) => ({ ...x, status: "loading", error: "" }));
     if (api.fetchRecommendations) setRecs((x) => ({ ...x, status: "loading", error: "" }));
     if (api.fetchSnapshot) api.fetchSnapshot({ accessToken: session.accessToken, scope }).then((body) => { if (live.current && mine === token.current) { try { setSnap({ status: "ready", data: readSnapshot(body), error: "" }); } catch (e) { setSnap({ status: "error", data: null, error: e.message }); } } })
-      .catch((e) => { if (e && e.kind === "auth" && onSessionEnded) onSessionEnded(); if (live.current && mine === token.current) setSnap({ status: "error", data: null, error: (e && e.message) || "Results could not be loaded yet." }); });
+      .catch((e) => { if (live.current && mine === token.current && e?.kind === "auth") onSessionEnded?.(); if (live.current && mine === token.current) setSnap({ status: "error", data: null, error: (e && e.message) || "Results could not be loaded yet." }); });
     if (api.fetchRecommendations) api.fetchRecommendations({ accessToken: session.accessToken, scope }).then((list) => {
       if (!live.current || mine !== token.current) return; const items = []; let skipped = 0;
       for (const b of Array.isArray(list) ? list : []) { try { items.push(readRecommendation(b)); } catch { skipped += 1; } }
       setRecs({ status: "ready", items, skipped, error: "" });
-    }).catch((e) => { if (e && e.kind === "auth" && onSessionEnded) onSessionEnded(); if (live.current && mine === token.current) setRecs({ status: "error", items: [], skipped: 0, error: (e && e.message) || "Suggestions could not be loaded yet." }); });
+    }).catch((e) => { if (live.current && mine === token.current && e?.kind === "auth") onSessionEnded?.(); if (live.current && mine === token.current) setRecs({ status: "error", items: [], skipped: 0, error: (e && e.message) || "Suggestions could not be loaded yet." }); });
   }, [api, session.accessToken, scope.tenantId, scope.projectId, scope.brandId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (enabled && wired) load(); }, [enabled, wired, load]);
 
   async function refresh() {
     if (busy || !api.refreshSnapshot) return; setBusy("refresh"); setNote({ kind: "", text: "" }); setSnap((x) => ({ ...x, status: "loading", error: "" }));
     try { const body = await api.refreshSnapshot({ accessToken: session.accessToken, scope }); if (live.current) { setSnap({ status: "ready", data: readSnapshot(body), error: "" }); setNote({ kind: "ok", text: "The results were refreshed from what the platforms reported." }); } }
-    catch (e) { if (e && e.kind === "auth" && onSessionEnded) onSessionEnded(); if (live.current) setSnap((x) => ({ status: x.data ? "ready" : "error", data: x.data, error: (e && e.message) || "Results could not be refreshed yet." })); }
+    catch (e) { if (live.current && e?.kind === "auth") onSessionEnded?.(); if (live.current) setSnap((x) => ({ status: x.data ? "ready" : "error", data: x.data, error: (e && e.message) || "Results could not be refreshed yet." })); }
     finally { if (live.current) setBusy(""); }
   }
   async function compare(series) {
     if (busy || !api.createRecommendation || !snap.data || !snap.data.snapshotId) return; setBusy(`c:${series.key}`); setNote({ kind: "", text: "" });
     try { await api.createRecommendation({ accessToken: session.accessToken, scope, snapshotId: snap.data.snapshotId, previousId: series.previous.id, currentId: series.current.id }); if (live.current) { setNote({ kind: "ok", text: "A change to review was added below." }); load(); } }
-    catch (e) { if (e && e.kind === "auth" && onSessionEnded) onSessionEnded(); if (live.current) setNote({ kind: e && e.kind === "unconfirmed" ? "warn" : "error", text: (e && e.message) || "Nothing was added." }); }
+    catch (e) { if (live.current && e?.kind === "auth") onSessionEnded?.(); if (live.current) setNote({ kind: e && e.kind === "unconfirmed" ? "warn" : "error", text: (e && e.message) || "Nothing was added." }); }
     finally { if (live.current) setBusy(""); }
   }
   // A decision is sent to the backend only when the recommendation is a persisted one (has its id), its evidence is still current, and a sender was supplied.
@@ -68,7 +79,7 @@ export default function PremiumInsights({ enabled, session, scope, campaignName 
     const body = buildFeedback(r.id, decision, { expectedVersion: r.feedbackVersion || 0, idempotencyKey: keys.current[slot] }); if (!body) return;
     setSending(k);
     try { await api.sendFeedback({ accessToken: session.accessToken, scope, body }); if (live.current) { setDecisions((d) => ({ ...d, [k]: `${decision}:saved` })); if (api.fetchRecommendations) load(); } }
-    catch (e) { if (e && e.kind === "auth" && onSessionEnded) onSessionEnded(); if (live.current) setDecideError((e && e.message) || "Your decision could not be saved. It was not recorded; try again."); }
+    catch (e) { if (live.current && e?.kind === "auth") onSessionEnded?.(); if (live.current) setDecideError((e && e.message) || "Your decision could not be saved. It was not recorded; try again."); }
     finally { if (live.current) setSending(""); }
   }
   const rows = useMemo(() => (snap.data && snap.data.state === "available" ? summarise(snap.data.observations).filter((r) => !platform || r.platform === platform) : []), [snap.data, platform]);
