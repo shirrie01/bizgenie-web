@@ -178,6 +178,7 @@ for (const [slug, name, description, label, key] of [
 
 test('new customer: onboard, approve a campaign draft and plan it in the calendar without publishing', async ({ page }) => {
   const log = await setup(page, { scoped: false, onboarding: NOT_STARTED, scheduleJourney: true });
+  await page.clock.setFixedTime(new Date('2026-06-29T12:00:00.000Z'));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /your marketing engine, ready to work/i })).toBeVisible();
   await scan(page, 'onboarding-1-welcome');
@@ -243,24 +244,29 @@ test('new customer: onboard, approve a campaign draft and plan it in the calenda
 
   const journeyNav = page.getByRole('navigation', { name: /workspace sections/i });
   await journeyNav.getByRole('button', { name: 'Campaign Studio', exact: true }).click();
-  const planned = new Date();
-  planned.setUTCDate(planned.getUTCDate() + 3);
-  const day = planned.toISOString().slice(0, 10);
-  await page.getByLabel(/plan when to publish \(europe\/london\)/i).fill(`${day}T10:00`);
+  await page.getByLabel(/plan when to publish \(europe\/london\)/i).fill('2026-07-02T10:00');
   await page.getByRole('button', { name: /save planned time/i }).click();
   await expect(page.getByText(/^Scheduled for /)).toBeVisible();
   expect(log.schedulePosts).toHaveLength(1);
   expect(log.schedulePosts[0]).toMatchObject({
-    expected_campaign_version: 5, revision_id: 'rev-1', timezone: 'Europe/London', local_datetime: `${day}T10:00:00.000`,
+    expected_campaign_version: 5,
+    revision_id: 'rev-1',
+    timezone: 'Europe/London',
+    local_datetime: '2026-07-02T10:00:00.000',
+    scheduled_for: '2026-07-02T09:00:00.000Z',
+    utc_offset_minutes: 60,
   });
 
   await journeyNav.getByRole('button', { name: 'Calendar', exact: true }).click();
   await expect(page.getByText(/read 1 of 1 campaign for/i)).toBeVisible();
-  if (day.slice(0, 7) !== new Date().toISOString().slice(0, 7)) {
-    await page.getByRole('button', { name: /next month/i }).click();
-  }
-  await expect(page.getByRole('table').getByText('Scheduled', { exact: true })).toBeVisible();
-  await expect(page.getByRole('table').getByText('Offer announcement', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /next month/i }).click();
+  const dayCell = page.getByRole('cell').filter({ has: page.locator('time[datetime="2026-07-02"]') });
+  const entry = dayCell.getByRole('listitem').filter({ hasText: 'Offer announcement' });
+  const viewerTime = await page.evaluate(() => new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date('2026-07-02T09:00:00.000Z')));
+  await expect(entry.getByText(viewerTime, { exact: true })).toBeVisible();
+  await expect(entry.getByText('Scheduled', { exact: true })).toBeVisible();
   await expect(page.getByText(/does not publish for you/i)).toBeVisible();
 
   await journeyNav.getByRole('button', { name: 'Plan and billing', exact: true }).click();
