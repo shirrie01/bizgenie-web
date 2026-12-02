@@ -176,7 +176,7 @@ for (const [slug, name, description, label, key] of [
   });
 }
 
-test('new customer: onboard, approve a campaign draft and plan it in the calendar without publishing', async ({ page }) => {
+test('onboarding for a new customer: create workspace, save to Brand Brain, recommendation, Campaign Studio review to approval', async ({ page }) => {
   const log = await setup(page, { scoped: false, onboarding: NOT_STARTED, scheduleJourney: true });
   await page.clock.setFixedTime(new Date('2026-06-29T12:00:00.000Z'));
   await page.goto('/');
