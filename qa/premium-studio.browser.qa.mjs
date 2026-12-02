@@ -114,6 +114,16 @@ async function setup(page, { bridge = null, workspaceAbort = false, bootstrapSta
     if (scheduleJourney && u.pathname === `/customer/campaigns/${CID}` && m === 'GET' && log.savedCampaign) {
       return json({ campaign: log.savedCampaign });
     }
+    if (scheduleJourney && u.pathname === '/customer/billing/subscription' && m === 'GET') {
+      return json({
+        status: 'ready',
+        subscription: {
+          plan_code: 'standard', entitlement_status: 'active', included_monthly_credit_grant: 125,
+          reference_period_start: '2026-10-01T00:00:00.000Z', reference_period_end: '2026-11-01T00:00:00.000Z',
+        },
+        available_credits: 90,
+      });
+    }
     return json({}, 404);
   });
   return log;
@@ -252,6 +262,14 @@ test('new customer: onboard, approve a campaign draft and plan it in the calenda
   await expect(page.getByRole('table').getByText('Scheduled', { exact: true })).toBeVisible();
   await expect(page.getByRole('table').getByText('Offer announcement', { exact: true })).toBeVisible();
   await expect(page.getByText(/does not publish for you/i)).toBeVisible();
+
+  await journeyNav.getByRole('button', { name: 'Plan and billing', exact: true }).click();
+  await expect(page.getByText('Standard plan · Active')).toBeVisible();
+  await expect(page.locator('main')).toContainText('90');
+  await expect(page.getByText(/not a payment receipt/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /secure checkout/i })).toHaveCount(0);
+  expect(log.calls.filter((call) => /^(GET|PUT|POST|PATCH|DELETE) \/customer\/billing\//.test(call)))
+    .toEqual(['GET /customer/billing/subscription']);
   expect(log.calls.filter((call) => /\/(publish|publications?|checkout|stripe)(?:[/-]|$)/i.test(call))).toEqual([]);
   expect(log.unexpectedRequests).toEqual([]);
   expect(log.errors).toEqual([]);
