@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PremiumConnections from "./PremiumConnections";
 import PremiumInsights from "./PremiumInsights";
 import { normaliseConnections, normaliseDispatches, SocialError } from "./socialClient";
@@ -163,6 +163,24 @@ describe("PremiumInsights (canonical performance-evidence models)", () => {
     const table = await screen.findByRole("table"); expect(table).toHaveTextContent("Measured by the platform"); expect(table).toHaveTextContent("TikTok · Organic");
     expect(screen.getByText(/Last updated 3 days ago/)).toBeInTheDocument(); expect(screen.getByText(/1 row could not be shown/)).toBeInTheDocument();
     fireEvent.click(screen.getByText("What each measure means")); expect(screen.getByText(/Taps or clicks on a link/)).toBeInTheDocument();
+  });
+  it.each(["workspace", "session", "role"])("discards insights and late authentication errors when the %s changes", async (boundary) => {
+    let rejectOldRecommendations;
+    const oldRecommendations = new Promise((_, reject) => { rejectOldRecommendations = reject; });
+    const newScope = boundary === "workspace" ? { ...scope, brandId: "another-brand" } : scope;
+    const newSession = boundary === "session" ? { ...session, accessToken: "another-session" } : session;
+    const ended = vi.fn();
+    const api = {
+      fetchSnapshot: vi.fn().mockResolvedValueOnce(snapshotAvailable()).mockReturnValue(new Promise(() => {})),
+      fetchRecommendations: vi.fn().mockReturnValueOnce(oldRecommendations).mockResolvedValue([]),
+    };
+    const view = render(<PremiumInsights enabled session={session} scope={scope} isOwner api={api} onSessionEnded={ended} />);
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    view.rerender(<PremiumInsights enabled session={newSession} scope={newScope} isOwner={boundary !== "role"} api={api} onSessionEnded={ended} />);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(api.fetchSnapshot).toHaveBeenLastCalledWith({ accessToken: newSession.accessToken, scope: newScope });
+    await act(async () => rejectOldRecommendations(Object.assign(new Error("Old session"), { kind: "auth" })));
+    expect(ended).not.toHaveBeenCalled();
   });
   it("filters by platform", async () => {
     render(<PremiumInsights enabled session={session} scope={scope} isOwner api={snapApi(snapshotAvailable())} />);

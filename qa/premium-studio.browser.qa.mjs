@@ -21,13 +21,21 @@ const rec = { recommendation_id: '11111111-1111-4111-8111-111111111111', tenant_
 // workspace-onboarding.v1 as the API (draft PR #213) returns it. MOCKED in the browser: not staging evidence.
 const onboardingDoc = (over = {}) => ({ contract_version: 'workspace-onboarding.v1', tenant_id: 't', project_id: 'p', brand_id: 'b', version: 3, status: 'completed', sector: { key: 'leasing', source: 'customer' }, industry_text: 'vehicle leasing', channels: { values: ['email'], source: 'customer' }, current_step: 6, draft: {}, completeness: { sector: true, channels: true, ready_to_complete: true, missing: [] }, completed_at: '2026-10-23T10:00:00.000Z', updated_at: '2026-10-23T10:00:00.000Z', ...over });
 const NOT_STARTED = onboardingDoc({ version: 0, status: 'not_started', sector: { key: null, source: null }, industry_text: null, channels: { values: [], source: null }, current_step: null, completed_at: null, updated_at: null });
-const camp = (version, items, workflow = 'draft') => ({ campaign_id: CID, tenant_id: 't', project_id: 'p', brand_id: 'b', name: 'Lease Enquiry Campaign', version, items: items ? [{ content_item_id: 'c1', name: 'Offer announcement', format: 'text', variants: [{ variant_id: 'v1', platform: 'instagram', placement: 'feed', destination_label: 'Instagram', workflow, ...(workflow !== 'draft' ? { current_revision_id: 'rev-1', current_content: 'Server persisted review copy' } : {}) }] }] : [] });
+const camp = (version, items, workflow = 'draft') => ({ campaign_id: CID, tenant_id: 't', project_id: 'p', brand_id: 'b', name: 'Lease Enquiry Campaign', display_timezone: 'Europe/London', version, items: items ? [{ content_item_id: 'c1', name: 'Offer announcement', format: 'text', variants: [{ variant_id: 'v1', platform: 'instagram', placement: 'feed', destination_label: 'Instagram', workflow, ...(workflow !== 'draft' ? { current_revision_id: 'rev-1', current_content: 'Server persisted review copy' } : {}) }] }] : [] });
 
-async function setup(page, { bridge = null, workspaceAbort = false, bootstrapStatus = 201, scoped = true, signedOut = false, brainDoc = brain('Northgate Vehicle Leasing', 'We lease cars to small businesses.'), brainStatus = 200, onboarding = onboardingDoc(), onboardingGetStatus = 200, onboardingPutStatus = 200, placeholder = false, role = null, brainPut = 'ok', lostAck = false, putIncomplete = null, putForbidden = false } = {}) {
-  const log = { calls: [], errors: [], puts: [], brainPuts: [], doc: onboarding, refusals: [], scopes: [], preflights: [], requests: [] };
+async function setup(page, { bridge = null, workspaceAbort = false, bootstrapStatus = 201, scoped = true, signedOut = false, brainDoc = brain('Northgate Vehicle Leasing', 'We lease cars to small businesses.'), brainStatus = 200, onboarding = onboardingDoc(), onboardingGetStatus = 200, onboardingPutStatus = 200, placeholder = false, role = null, brainPut = 'ok', lostAck = false, putIncomplete = null, putForbidden = false, scheduleJourney = false } = {}) {
+  const log = { calls: [], errors: [], puts: [], brainPuts: [], doc: onboarding, refusals: [], scopes: [], preflights: [], requests: [], schedulePosts: [], unexpectedRequests: [] };
   let sessionScoped = scoped; // the trusted scope the bridge would read from the signed-in token (MOCKED)
   page.on('pageerror', (e) => log.errors.push(e.message));
   if (!signedOut) await page.addInitScript(([t]) => { if (!localStorage.getItem('sb-supabase-auth-token')) localStorage.setItem('sb-supabase-auth-token', t); }, [token(scoped)]); // a token already issued (e.g. scoped after bootstrap) survives a reload, as a real session does
+  if (scheduleJourney) {
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === 'http://127.0.0.1:4180') return route.continue();
+      log.unexpectedRequests.push(url.origin);
+      return route.abort();
+    });
+  }
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   let items = 0;
   await page.route('http://api.test/**', async (route) => {
@@ -85,6 +93,37 @@ async function setup(page, { bridge = null, workspaceAbort = false, bootstrapSta
     if (u.pathname.endsWith('/preview-renders')) return json({ preview: { render_receipt_id: 'receipt-1', revision_id: 'rev-1' } }, 201);
     if (u.pathname.endsWith('/preview-acknowledgements')) return json({ campaign: camp(4, 1, 'review'), result: { created_ids: { preview_ids: ['preview-1'] } } });
     if (u.pathname.endsWith('/approval')) { log.savedCampaign = camp(5, 1, 'approved'); return json({ campaign: log.savedCampaign }); }
+    if (scheduleJourney && u.pathname === `/customer/campaigns/${CID}/variants/v1/schedule` && m === 'POST') {
+      const schedule = req.postDataJSON();
+      if (log.savedCampaign?.items[0]?.variants[0]?.workflow !== 'approved' ||
+          schedule.expected_campaign_version !== log.savedCampaign.version || schedule.revision_id !== 'rev-1') {
+        return json({ error: { code: 'VERSION_CONFLICT', message: 'The approved revision changed.' } }, 409);
+      }
+      log.schedulePosts.push(schedule);
+      log.savedCampaign = camp(6, 1, 'scheduled');
+      log.savedCampaign.items[0].variants[0].active_schedule_id = 'schedule-1';
+      log.savedCampaign.schedules = [{ schedule_id: 'schedule-1', scheduled_for: schedule.scheduled_for, timezone: schedule.timezone }];
+      return json({ result: { campaign_id: CID, campaign_version: 6 }, campaign: log.savedCampaign });
+    }
+    if (scheduleJourney && u.pathname === `/customer/campaigns/${CID}/calendar` && m === 'GET') {
+      const schedule = log.schedulePosts.at(-1);
+      return json({ entries: schedule ? [{
+        campaign_id: CID, content_item_id: 'c1', variant_id: 'v1', workflow: 'scheduled', occurrence_at: schedule.scheduled_for,
+      }] : [] });
+    }
+    if (scheduleJourney && u.pathname === `/customer/campaigns/${CID}` && m === 'GET' && log.savedCampaign) {
+      return json({ campaign: log.savedCampaign });
+    }
+    if (scheduleJourney && u.pathname === '/customer/billing/subscription' && m === 'GET') {
+      return json({
+        status: 'ready',
+        subscription: {
+          plan_code: 'standard', entitlement_status: 'active', included_monthly_credit_grant: 125,
+          reference_period_start: '2026-10-01T00:00:00.000Z', reference_period_end: '2026-11-01T00:00:00.000Z',
+        },
+        available_credits: 90,
+      });
+    }
     return json({}, 404);
   });
   return log;
@@ -138,7 +177,8 @@ for (const [slug, name, description, label, key] of [
 }
 
 test('onboarding for a new customer: create workspace, save to Brand Brain, recommendation, Campaign Studio review to approval', async ({ page }) => {
-  const log = await setup(page, { scoped: false, onboarding: NOT_STARTED });
+  const log = await setup(page, { scoped: false, onboarding: NOT_STARTED, scheduleJourney: true });
+  await page.clock.setFixedTime(new Date('2026-06-29T12:00:00.000Z'));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /your marketing engine, ready to work/i })).toBeVisible();
   await scan(page, 'onboarding-1-welcome');
@@ -201,6 +241,43 @@ test('onboarding for a new customer: create workspace, save to Brand Brain, reco
   await expect(page.getByRole('heading', { name: 'Welcome back, Northgate Vehicle Leasing.' })).toBeVisible();
   await expect(page.getByText('Instagram').first()).toBeVisible();
   await scan(page, 'workspace-after-onboarding');
+
+  const journeyNav = page.getByRole('navigation', { name: /workspace sections/i });
+  await journeyNav.getByRole('button', { name: 'Campaign Studio', exact: true }).click();
+  await page.getByLabel(/plan when to publish \(europe\/london\)/i).fill('2026-07-02T10:00');
+  await page.getByRole('button', { name: /save planned time/i }).click();
+  await expect(page.getByText(/^Scheduled for /)).toBeVisible();
+  expect(log.schedulePosts).toHaveLength(1);
+  expect(log.schedulePosts[0]).toMatchObject({
+    expected_campaign_version: 5,
+    revision_id: 'rev-1',
+    timezone: 'Europe/London',
+    local_datetime: '2026-07-02T10:00:00.000',
+    scheduled_for: '2026-07-02T09:00:00.000Z',
+    utc_offset_minutes: 60,
+  });
+
+  await journeyNav.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await expect(page.getByText(/read 1 of 1 campaign for/i)).toBeVisible();
+  await page.getByRole('button', { name: /next month/i }).click();
+  const dayCell = page.getByRole('cell').filter({ has: page.locator('time[datetime="2026-07-02"]') });
+  const entry = dayCell.getByRole('listitem').filter({ hasText: 'Offer announcement' });
+  const viewerTime = await page.evaluate(() => new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date('2026-07-02T09:00:00.000Z')));
+  await expect(entry.getByText(viewerTime, { exact: true })).toBeVisible();
+  await expect(entry.getByText('Scheduled', { exact: true })).toBeVisible();
+  await expect(page.getByText(/does not publish for you/i)).toBeVisible();
+
+  await journeyNav.getByRole('button', { name: 'Plan and billing', exact: true }).click();
+  await expect(page.getByText('Standard plan · Active')).toBeVisible();
+  await expect(page.locator('main')).toContainText('90');
+  await expect(page.getByText(/not a payment receipt/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /secure checkout/i })).toHaveCount(0);
+  expect(log.calls.filter((call) => /^(GET|PUT|POST|PATCH|DELETE) \/customer\/billing\//.test(call)))
+    .toEqual(['GET /customer/billing/subscription']);
+  expect(log.calls.filter((call) => /\/(publish|publications?|checkout|stripe)(?:[/-]|$)/i.test(call))).toEqual([]);
+  expect(log.unexpectedRequests).toEqual([]);
   expect(log.errors).toEqual([]);
 });
 
