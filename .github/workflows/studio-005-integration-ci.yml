@@ -152,6 +152,7 @@ jobs:
         name: Build with the flag ON and placeholder public values (API and session are mocked in the browser)
         env:
           VITE_PREMIUM_STUDIO_ENABLED: 'true'
+          VITE_CONTENT_PLAN_API: 'true'
           VITE_SUPABASE_URL: http://supabase.test
           VITE_SUPABASE_PUBLISHABLE_KEY: placeholder-public-key
           VITE_BIZGENIE_API_URL: http://api.test
